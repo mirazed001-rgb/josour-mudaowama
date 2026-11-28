@@ -7,6 +7,7 @@
 class AndalusAudioEngine {
   constructor() {
     this.ctx = null;
+    this._clickTransientBuffer = null;
   }
 
   initContext() {
@@ -15,28 +16,107 @@ class AndalusAudioEngine {
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
+  }
+
+  _getClickTransientBuffer() {
+    if (!this.ctx) return null;
+    if (this._clickTransientBuffer && this._clickTransientBuffer.sampleRate === this.ctx.sampleRate) {
+      return this._clickTransientBuffer;
+    }
+    const dur = 0.012;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+    }
+    this._clickTransientBuffer = buf;
+    return buf;
   }
 
   playCeramicClick() {
     try {
       this.initContext();
+      const now = this.ctx.currentTime;
+
+      // 1) نبضة لمس ميكانيكية فائقة القصر والنعومة
+      const buf = this._getClickTransientBuffer();
+      if (buf) {
+        const noiseSrc = this.ctx.createBufferSource();
+        noiseSrc.buffer = buf;
+
+        const bandFilter = this.ctx.createBiquadFilter();
+        bandFilter.type = 'bandpass';
+        bandFilter.frequency.setValueAtTime(2250, now);
+        bandFilter.Q.setValueAtTime(2.4, now);
+
+        const noiseGain = this.ctx.createGain();
+        noiseGain.gain.setValueAtTime(0.0001, now);
+        noiseGain.gain.linearRampToValueAtTime(0.075, now + 0.001);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
+
+        noiseSrc.connect(bandFilter);
+        bandFilter.connect(noiseGain);
+        noiseGain.connect(this.ctx.destination);
+        noiseSrc.start(now);
+        noiseSrc.stop(now + 0.014);
+      }
+
+      // 2) جسم نقر دافئ ناعم بموجة جيبية نقية
       const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
+      const lowFilter = this.ctx.createBiquadFilter();
+      const bodyGain = this.ctx.createGain();
 
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(820, this.ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1450, this.ctx.currentTime + 0.035);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.02);
 
-      gain.gain.setValueAtTime(0.35, this.ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.045);
+      lowFilter.type = 'lowpass';
+      lowFilter.frequency.setValueAtTime(1350, now);
 
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.linearRampToValueAtTime(0.11, now + 0.0015);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.024);
 
-      osc.start();
-      osc.stop(this.ctx.currentTime + 0.05);
+      osc.connect(lowFilter);
+      lowFilter.connect(bodyGain);
+      bodyGain.connect(this.ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.028);
+    } catch (e) {}
+  }
+
+  playWarningAlert() {
+    try {
+      this.initContext();
+      const now = this.ctx.currentTime;
+      const notes = [587.33, 739.99];
+      notes.forEach((freq, idx) => {
+        const start = now + idx * 0.11;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1800, start);
+
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(0.12, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(start);
+        osc.stop(start + 0.24);
+      });
     } catch (e) {}
   }
 
@@ -451,6 +531,13 @@ document.addEventListener('DOMContentLoaded', () => {
     updateMajalisCountdownTick();
   }, 1000);
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      evaluateShiftEndingReminder();
+      checkAndTriggerDailyAdabNotification();
+    }
+  });
+
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
     let swRefreshing = false;
@@ -460,7 +547,16 @@ document.addEventListener('DOMContentLoaded', () => {
         window.location.reload();
       }
     });
-    navigator.serviceWorker.register('./sw.js?v=39').then((reg) => {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event && event.data && event.data.type === 'OPEN_DUTY_TASKS_REMINDER') {
+        switchScreen('screen-cockpit');
+        setTimeout(() => {
+          const card = document.getElementById('dutyTasksHubCard');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    });
+    navigator.serviceWorker.register('./sw.js?v=40').then((reg) => {
       if (reg && reg.update) reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -4202,10 +4298,96 @@ async function deleteEducationItem(itemId) {
   showToast('🗑️ تم حذف الرابط من ركن التعليم.');
 }
 
-// ── 20. التذكير التلقائي عند اقتراب انتهاء وقت المداومة مع وجود مهام غير منجزة ──
+// ── 20. التذكير التلقائي عند اقتراب انتهاء وقت المداومة (قبل ساعة) مع وجود مهام غير منجزة ──
 const SHIFT_REMINDER_LOCAL_KEY = 'joussour_shift_ending_reminders_v1';
+const SHIFT_ENDING_REMINDER_WINDOW_MINS = 60;
 let dismissedShiftReminderId = '';
 let isEvaluatingShiftReminder = false;
+
+function formatRemainingMinutesAr(mins) {
+  const m = Math.max(0, Math.round(Number(mins) || 0));
+  if (m === 60) return 'ساعة (60 دقيقة)';
+  if (m === 1) return 'دقيقة واحدة';
+  if (m === 2) return 'دقيقتان';
+  if (m >= 3 && m <= 10) return `${m} دقائق`;
+  return `${m} دقيقة`;
+}
+
+async function dispatchShiftEndingBrowserNotification(cur, minsLeft, pendingDailyCount, pendingExitCount) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+    return false;
+  }
+  const remLabel = formatRemainingMinutesAr(minsLeft);
+  const detailParts = [];
+  if (pendingDailyCount > 0) {
+    detailParts.push(`${pendingDailyCount} ${pendingDailyCount === 1 ? 'مهمة يومية/مستعجلة' : 'مهام يومية/مستعجلة'}`);
+  }
+  if (pendingExitCount > 0) {
+    detailParts.push(`${pendingExitCount} خطوات من بروتوكول الخروج`);
+  }
+
+  const title = `⏰ تذكير مداومة جسور • تبقّى ${remLabel}`;
+  const body = `الأخ/الأخت ${cur.effectiveMember}: تبقّى ${remLabel} على نهاية المداومة (${cur.timeRange})، ولا تزال هناك ${detailParts.join(' و ')} بانتظار الإتمام.`;
+  const options = {
+    body,
+    icon: 'logo.png',
+    badge: 'logo.png',
+    tag: `joussour-shift-ending-${cur.shiftDocId}`,
+    renotify: true,
+    requireInteraction: true,
+    vibrate: [180, 90, 180],
+    dir: 'rtl',
+    lang: 'ar',
+    data: { url: './', action: 'open-tasks' }
+  };
+
+  try {
+    new Notification(title, options);
+    return true;
+  } catch (err) {
+    if (navigator.serviceWorker) {
+      try {
+        let reg = null;
+        if (typeof navigator.serviceWorker.getRegistration === 'function') {
+          reg = await navigator.serviceWorker.getRegistration();
+        }
+        if (!reg && navigator.serviceWorker.ready) {
+          reg = await navigator.serviceWorker.ready;
+        }
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, options);
+          return true;
+        }
+      } catch (swErr) {}
+    }
+  }
+  return false;
+}
+
+async function enableShiftEndingNotifications() {
+  if (typeof Notification === 'undefined') {
+    showToast('⚠️ هذا المتصفح لا يدعم إشعارات النظام حالياً.');
+    return;
+  }
+
+  let perm = Notification.permission;
+  if (perm !== 'granted') {
+    try {
+      perm = await Notification.requestPermission();
+    } catch (e) {}
+  }
+
+  if (perm === 'granted') {
+    audio.playSuccessChime();
+    showToast('🔔 تم تفعيل إشعارات التذكير قبل انتهاء المداومة بساعة بنجاح!');
+    if (typeof updateDailyAdabNotifButtons === 'function') {
+      updateDailyAdabNotifButtons();
+    }
+    await evaluateShiftEndingReminder();
+  } else {
+    showToast('⚠️ يرجى السماح بالإشعارات في إعدادات المتصفح ليصلك التنبيه قبل انتهاء المداومة بساعة.');
+  }
+}
 
 function loadShiftReminderLocks() {
   try {
@@ -4249,7 +4431,7 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
     const endMins = cur.shiftKey === 'morning' ? (12 * 60 + 45) : (15 * 60 + 30);
     const minsLeft = endMins - state.nowMins;
 
-    if (minsLeft <= 0 || minsLeft > 30) {
+    if (minsLeft <= 0 || minsLeft > SHIFT_ENDING_REMINDER_WINDOW_MINS) {
       banner.style.display = 'none';
       return;
     }
@@ -4271,6 +4453,10 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
       return;
     }
 
+    const remLabel = formatRemainingMinutesAr(minsLeft);
+    const hasNotifApi = typeof Notification !== 'undefined';
+    const notifGranted = hasNotifApi && Notification.permission === 'granted';
+
     if (dismissedShiftReminderId !== cur.shiftDocId) {
       const parts = [];
       if (pendingDaily.length > 0) {
@@ -4280,18 +4466,27 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
         parts.push(`<strong>${pendingExitCount}</strong> خطوات من بروتوكول الخروج`);
       }
 
+      const notifControlHtml = hasNotifApi
+        ? (notifGranted
+            ? '<span class="duty-reminder-notif-badge">🔔 الإشعارات مفعّلة</span>'
+            : '<button type="button" id="dutyReminderEnableNotifBtn" class="duty-reminder-notif-btn tap-glow" onclick="enableShiftEndingNotifications()">🔔 تفعيل إشعارات التذكير</button>')
+        : '';
+
       banner.style.display = 'block';
       banner.innerHTML = `
         <div class="duty-reminder-head">
-          <span class="duty-reminder-title">⏰ تذكير تلقائي: تبقّى ${minsLeft} دقيقة على انتهاء المداومة</span>
+          <span class="duty-reminder-title">⏰ تذكير تلقائي: تبقّى ${remLabel} على انتهاء المداومة</span>
           <button type="button" class="duty-reminder-dismiss tap-glow" onclick="dismissShiftEndingReminder('${escapeHtml(cur.shiftDocId)}')">إخفاء</button>
         </div>
         <div class="duty-reminder-body">
           الأخ/الأخت <strong>${escapeHtml(cur.effectiveMember)}</strong>: لا تزال هناك ${parts.join(' و ')} بانتظار الإنجاز قبل انتهاء الفترة (${escapeHtml(cur.timeRange)}).
         </div>
-        <button type="button" class="duty-reminder-action tap-glow" onclick="switchTasksTab('${pendingDaily.length > 0 ? 'tasks-pane-urgent' : 'tasks-pane-recurring'}'); ${pendingDaily.length === 0 ? "switchRecurringProto('exit');" : ''} scrollToHomeSection('dutyTasksHubCard');">
-          📌 مراجعة وإتمام المهام الآن
-        </button>
+        <div class="duty-reminder-actions-row">
+          <button type="button" class="duty-reminder-action tap-glow" onclick="switchTasksTab('${pendingDaily.length > 0 ? 'tasks-pane-urgent' : 'tasks-pane-recurring'}'); ${pendingDaily.length === 0 ? "switchRecurringProto('exit');" : ''} scrollToHomeSection('dutyTasksHubCard');">
+            📌 مراجعة وإتمام المهام الآن
+          </button>
+          ${notifControlHtml}
+        </div>
       `;
     }
 
@@ -4300,15 +4495,16 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
     if (!locks[localNotifKey]) {
       locks[localNotifKey] = Date.now();
       saveShiftReminderLocks(locks);
-      audio.playWarningAlert ? audio.playWarningAlert() : audio.playSuccessChime();
-      showToast(`⏰ تنبيه: تبقّى ${minsLeft} دقيقة على نهاية المداومة وهناك مهام غير منجزة!`);
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          new Notification('⏰ تذكير مداومة جسور', {
-            body: `تبقّى ${minsLeft} دقيقة على نهاية مداومة ${cur.effectiveMember} وهناك مهام بانتظار الإنجاز.`,
-            icon: 'logo.png'
-          });
-        } catch (e) {}
+      audio.playWarningAlert();
+      showToast(`⏰ تنبيه: تبقّى ${remLabel} على نهاية المداومة وهناك مهام غير منجزة!`);
+    }
+
+    const browserNotifKey = `browser_notif_${cur.shiftDocId}`;
+    if (!locks[browserNotifKey] && notifGranted) {
+      const sent = await dispatchShiftEndingBrowserNotification(cur, minsLeft, pendingDaily.length, pendingExitCount);
+      if (sent) {
+        locks[browserNotifKey] = Date.now();
+        saveShiftReminderLocks(locks);
       }
     }
 
@@ -4342,7 +4538,7 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
       const taskPreview = pendingDaily.slice(0, 4).map((t) => `• ${escapeHtml(t.text)}`).join('\n');
       const tgReminderMsg = `⏰ <b>تذكير تلقائي قبل انتهاء المداومة</b> 🏛️\n\n` +
         `👤 <b>المداوم(ة) الحالي:</b> ${escapeHtml(cur.effectiveMember)}\n` +
-        `⌛ <b>الوقت المتبقي على نهاية الفترة:</b> ${minsLeft} دقيقة (${escapeHtml(cur.timeRange)})\n` +
+        `⌛ <b>الوقت المتبقي على نهاية الفترة:</b> ${remLabel} (${escapeHtml(cur.timeRange)})\n` +
         `📌 <b>مهام لم تُتمّ بعد (${pendingDaily.length}):</b>\n${taskPreview}\n\n` +
         `🌿 <i>يرجى المبادرة بإتمام المهام والضغط على «إتمام المهمة» ثم تنفيذ بروتوكول الخروج.</i>`;
 

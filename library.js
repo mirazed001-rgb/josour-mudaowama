@@ -290,6 +290,30 @@ const LIBRARY_BOOKS = [
     ]
   },
   {
+    id: 'maalat_alkhitab',
+    categoryId: 'ilm',
+    categoryLabel: 'طلب العلم والفكر واليقين',
+    title: 'مآلات الخطاب المدني',
+    author: 'إبراهيم بن عمر السكران',
+    kind: 'heritage',
+    pdfUrl: './books/maalat_alkhitab.pdf?v=41',
+    coverImage: './books/covers/maalat_alkhitab.jpg?v=41',
+    coverIsLight: true,
+    fullPagesCount: 362,
+    iconName: 'ilm',
+    coverAccent: '#e6c89c',
+    coverGradient: 'linear-gradient(155deg, #4b2c20 0%, #7a4b36 100%)',
+    description: 'دراسة فكرية نقدية تحليلية ترصد تحوّلات «الخطاب المدني» في الساحة الثقافية المعاصرة، وتناقش منزلة المدنية المادية في ميزان الوحي والقراءة المدنية للتراث ومناهج التعامل مع النص والهوية (362 صفحة كاملة بالطبعة الأصلية مفهرسة في 40 عنواناً، مهيأة للقراءة بملء الشاشة والتظليل والحفظ دون إنترنت).',
+    pages: [
+      {
+        title: 'مآلات الخطاب المدني',
+        paragraphs: [
+          'النسخة الكاملة مدمجة بصيغة PDF بالطبعة الأصلية المصوّرة بدقة تامة دون تحريف (362 صفحة كاملة مفهرسة بالفصول الثلاثة والخاتمة والملحق في 40 عنواناً) وجاهزة للقراءة المباشرة داخل قارئ المكتبة بالشاشة الكاملة والمارك بايج الأزرق والملاحظات والتظليل والحفظ دون إنترنت.'
+        ]
+      }
+    ]
+  },
+  {
     id: 'diwan_mutanabbi',
     categoryId: 'poetry',
     categoryLabel: 'الدواوين الشعرية',

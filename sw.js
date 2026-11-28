@@ -1,10 +1,10 @@
-const CACHE_NAME = 'joussour-duty-v39';
+const CACHE_NAME = 'joussour-duty-v40';
 const BOOKS_CACHE_NAME = 'joussour-books-v1';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=39',
-  './app.js?v=39',
+  './style.css?v=40',
+  './app.js?v=40',
   './blockblast.js?v=20',
   './snake.js?v=20',
   './candy.js?v=20',
@@ -112,12 +112,19 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('notificationclick', (event) => {
+  const notifData = (event.notification && event.notification.data) || {};
   event.notification.close();
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if (client.url && 'focus' in client) {
-          return client.focus();
+          return client.focus().then((focusedClient) => {
+            const target = focusedClient || client;
+            if (notifData.action === 'open-tasks' && target && typeof target.postMessage === 'function') {
+              target.postMessage({ type: 'OPEN_DUTY_TASKS_REMINDER' });
+            }
+            return target;
+          });
         }
       }
       if (clients.openWindow) {

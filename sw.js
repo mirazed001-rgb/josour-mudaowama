@@ -1,20 +1,21 @@
-const CACHE_NAME = 'joussour-duty-v40';
+const CACHE_NAME = 'joussour-duty-v41';
 const BOOKS_CACHE_NAME = 'joussour-books-v1';
 const ASSETS = [
   './',
   './index.html',
   './style.css?v=40',
-  './app.js?v=40',
+  './app.js?v=41',
   './blockblast.js?v=20',
   './snake.js?v=20',
   './candy.js?v=20',
   './prayers.js?v=20',
   './mushaf.js?v=38',
-  './library.js?v=34',
+  './library.js?v=41',
   './books/covers/jalalayn.jpg?v=29',
   './books/covers/tariq_quran.jpg?v=30',
   './books/covers/qisas_anbiya.jpg?v=29',
   './books/covers/tadhkirat_sami.jpg?v=29',
+  './books/covers/maalat_alkhitab.jpg?v=41',
   './books/covers/diwan_mutanabbi.jpg?v=29',
   './books/covers/hikam_ataiyya.jpg?v=26',
   './books/covers/tawba_ghazali.jpg?v=33',

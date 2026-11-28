@@ -556,7 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 120);
       }
     });
-    navigator.serviceWorker.register('./sw.js?v=40').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=41').then((reg) => {
       if (reg && reg.update) reg.update().catch(() => {});
     }).catch(() => {});
   }

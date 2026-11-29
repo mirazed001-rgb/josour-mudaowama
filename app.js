@@ -556,7 +556,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 120);
       }
     });
-    navigator.serviceWorker.register('./sw.js?v=41').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=42').then((reg) => {
       if (reg && reg.update) reg.update().catch(() => {});
     }).catch(() => {});
   }
@@ -1161,6 +1161,69 @@ const DEFAULT_WEEKLY_SCHEDULE = [
   { day: 'الخميس', morning: { primary: 'مريم راشدي', username: 'Mrq6020', assistant: '---' }, evening: { primary: 'مريم راشدي', username: 'Mrq6020', assistant: '---' } }
 ];
 
+const MAX_SHIFT_MEMBERS = 4;
+
+function normalizeShiftMembers(rawSlot) {
+  if (rawSlot && Array.isArray(rawSlot.members)) {
+    return rawSlot.members
+      .map((m) => ({
+        name: String((m && m.name) || '').trim(),
+        username: String((m && m.username) || '').trim().replace(/^@/, '')
+      }))
+      .filter((m) => (m.name && m.name !== '---') || m.username)
+      .slice(0, MAX_SHIFT_MEMBERS);
+  }
+
+  const list = [];
+  const pName = String((rawSlot && rawSlot.primary) || '').trim();
+  const pUser = String((rawSlot && rawSlot.username) || '').trim().replace(/^@/, '');
+  if ((pName && pName !== '---') || pUser) {
+    list.push({
+      name: pName === '---' ? '' : pName,
+      username: pUser
+    });
+  }
+
+  const aRaw = String((rawSlot && rawSlot.assistant) || '').trim();
+  if (aRaw && aRaw !== '---') {
+    const parts = aRaw.split(/[،,\/\+&]+/).map((s) => s.trim()).filter(Boolean);
+    parts.forEach((part) => {
+      if (!part || part === '---') return;
+      if (pName && part === pName && list.length === 1) return;
+      if (list.length < MAX_SHIFT_MEMBERS) {
+        list.push({ name: part, username: '' });
+      }
+    });
+  }
+
+  return list.slice(0, MAX_SHIFT_MEMBERS);
+}
+
+function serializeShiftMembers(membersList) {
+  const cleaned = (Array.isArray(membersList) ? membersList : [])
+    .map((m) => ({
+      name: String((m && m.name) || '').trim(),
+      username: String((m && m.username) || '').trim().replace(/^@/, '')
+    }))
+    .filter((m) => (m.name && m.name !== '---') || m.username)
+    .slice(0, MAX_SHIFT_MEMBERS);
+
+  const primary = cleaned[0] ? cleaned[0].name : '';
+  const username = cleaned[0] ? cleaned[0].username : '';
+  const restNames = cleaned
+    .slice(1)
+    .map((m) => m.name)
+    .filter((n) => n && n !== '---');
+  const assistant = restNames.length ? restNames.join('، ') : '---';
+
+  return {
+    primary,
+    username,
+    assistant,
+    members: cleaned
+  };
+}
+
 const DUTY_ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const DUTY_SCHEDULE_CACHE_KEY = 'joussour_weekly_schedule_cache_v1';
 const DUTY_CONFIRMATIONS_LOCAL_KEY = 'joussour_duty_confirmations_v1';
@@ -1234,14 +1297,23 @@ function getNextDateForShift(dayName, shiftKey, now = new Date()) {
 function getDutyShiftSlotInfo(dayName, shiftKey) {
   const dayEntry = (weeklyDutySchedule || []).find((d) => d.day === dayName);
   const raw = dayEntry && dayEntry[shiftKey] ? dayEntry[shiftKey] : {};
-  const primary = String(raw.primary || '').trim();
-  const username = String(raw.username || '').trim().replace(/^@/, '');
-  const assistant = String(raw.assistant || '---').trim() || '---';
+  const members = normalizeShiftMembers(raw);
+  const namedMembers = members.filter((m) => m.name && m.name !== '---');
+  const primary = (namedMembers[0] && namedMembers[0].name) || (members[0] && members[0].name) || '';
+  const username = (members[0] && members[0].username) || '';
+  const otherMembers = members.slice(1);
+  const otherNames = otherMembers.map((m) => m.name).filter((n) => n && n !== '---');
+  const assistant = otherNames.length ? otherNames.join('، ') : '---';
+  const allMembersLabel = namedMembers.map((m) => m.name).join('، ') || 'غير معيّن بعد';
+
   return {
     primary: primary || 'غير معيّن بعد',
-    hasNamedMember: Boolean(primary && primary !== '---'),
+    hasNamedMember: namedMembers.length > 0,
     username,
     assistant,
+    members,
+    otherMembers,
+    allMembersLabel,
     timeRange: shiftKey === 'morning' ? '08:30 – 12:45' : '12:30 – 15:30',
     shiftArabic: shiftKey === 'morning' ? 'الفترة الصباحية' : 'الفترة المسائية'
   };
@@ -1481,8 +1553,11 @@ function renderDutyHomeHub() {
       }
       nowName.textContent = c.effectiveMember;
       let metaLine = `${c.shiftArabic} (${c.timeRange})`;
+      const nowOthers = (c.otherMembers || []).map((m) => m.name).filter((nm) => nm && nm !== '---');
       if (isCovered) {
         metaLine += ` • بدلاً عن ${c.primary}`;
+      } else if (nowOthers.length) {
+        metaLine += ` • مع: ${nowOthers.join('، ')}`;
       } else if (c.assistant && c.assistant !== '---') {
         metaLine += ` • المساعد: ${c.assistant}`;
       }
@@ -1511,8 +1586,12 @@ function renderDutyHomeHub() {
     const conf = n.confirmation;
     const relDay = n.isToday ? 'اليوم' : (n.isTomorrow ? 'غداً' : n.dayName);
     const shortDate = formatDisplayDateShort(n.dateObj);
+    const nextOthers = (n.otherMembers || []).map((m) => m.name).filter((nm) => nm && nm !== '---');
+    const nextExtra = (!(conf && conf.status === 'covered') && nextOthers.length)
+      ? ` • مع: ${nextOthers.join('، ')}`
+      : '';
     nextName.textContent = n.effectiveMember;
-    nextTime.textContent = `${relDay} (${shortDate}) • ${n.shiftArabic} (${n.timeRange})`;
+    nextTime.textContent = `${relDay} (${shortDate}) • ${n.shiftArabic} (${n.timeRange})${nextExtra}`;
 
     if (conf && conf.status === 'confirmed') {
       nextPill.className = 'duty-status-pill is-confirmed';
@@ -1602,6 +1681,67 @@ function toggleDutyScheduleEditMode() {
   renderDutyHomeHub();
 }
 
+function buildDutyEditMemberRowHtml(dayIdx, shiftKey, memberIndex, nameVal, userVal, showRemove) {
+  return `
+    <div class="duty-edit-member-row" data-member-row>
+      <span class="duty-edit-member-num">${memberIndex + 1}</span>
+      <input type="text" class="duty-edit-member-name" value="${escapeHtml(nameVal || '')}" placeholder="المداوم ${memberIndex + 1}">
+      <input type="text" class="duty-edit-member-username" dir="ltr" value="${escapeHtml(userVal || '')}" placeholder="تيليجرام بدون @">
+      <button type="button" class="duty-edit-remove-btn" onclick="removeDutyShiftMemberRow(this, ${dayIdx}, '${shiftKey}')" title="حذف الخانة" style="display: ${showRemove ? 'inline-flex' : 'none'};">✕</button>
+    </div>
+  `;
+}
+
+function refreshDutyShiftMemberControls(dayIdx, shiftKey) {
+  const box = document.getElementById(`dutyEditMembersBox_${dayIdx}_${shiftKey}`);
+  if (!box) return;
+  const rows = Array.from(box.querySelectorAll('.duty-edit-member-row'));
+  rows.forEach((row, idx) => {
+    const numEl = row.querySelector('.duty-edit-member-num');
+    const nameInput = row.querySelector('.duty-edit-member-name');
+    const rmBtn = row.querySelector('.duty-edit-remove-btn');
+    if (numEl) numEl.textContent = String(idx + 1);
+    if (nameInput) nameInput.placeholder = `المداوم ${idx + 1}`;
+    if (rmBtn) rmBtn.style.display = idx > 0 && rows.length > 1 ? 'inline-flex' : 'none';
+  });
+
+  const addBtn = document.getElementById(`dutyAddMemberBtn_${dayIdx}_${shiftKey}`);
+  if (addBtn) {
+    addBtn.style.display = rows.length >= MAX_SHIFT_MEMBERS ? 'none' : 'inline-flex';
+    addBtn.textContent = `＋ إضافة مداوم (${rows.length}/${MAX_SHIFT_MEMBERS})`;
+  }
+}
+
+function addDutyShiftMemberRow(dayIdx, shiftKey) {
+  const box = document.getElementById(`dutyEditMembersBox_${dayIdx}_${shiftKey}`);
+  if (!box) return;
+  const rows = box.querySelectorAll('.duty-edit-member-row');
+  if (rows.length >= MAX_SHIFT_MEMBERS) return;
+
+  box.insertAdjacentHTML(
+    'beforeend',
+    buildDutyEditMemberRowHtml(dayIdx, shiftKey, rows.length, '', '', true)
+  );
+  refreshDutyShiftMemberControls(dayIdx, shiftKey);
+  audio.playCeramicClick();
+
+  const updatedRows = box.querySelectorAll('.duty-edit-member-row');
+  const lastRow = updatedRows[updatedRows.length - 1];
+  const lastNameInput = lastRow ? lastRow.querySelector('.duty-edit-member-name') : null;
+  if (lastNameInput) lastNameInput.focus();
+}
+
+function removeDutyShiftMemberRow(btnEl, dayIdx, shiftKey) {
+  const box = document.getElementById(`dutyEditMembersBox_${dayIdx}_${shiftKey}`);
+  if (!box || !btnEl) return;
+  const rows = box.querySelectorAll('.duty-edit-member-row');
+  if (rows.length <= 1) return;
+  const targetRow = btnEl.closest('[data-member-row]');
+  if (targetRow) targetRow.remove();
+  refreshDutyShiftMemberControls(dayIdx, shiftKey);
+  audio.playCeramicClick();
+}
+
 function renderDutyScheduleSection(liveState) {
   const tabsEl = document.getElementById('dutyDayTabs');
   const contentEl = document.getElementById('dutyScheduleContent');
@@ -1645,25 +1785,67 @@ function renderDutyScheduleSection(liveState) {
       const rawSlot = item[shiftKey] || {};
 
       if (dutyScheduleEditMode) {
+        const existingMembers = normalizeShiftMembers(rawSlot);
+        const initialRows = existingMembers.length >= 2
+          ? existingMembers.slice(0, MAX_SHIFT_MEMBERS)
+          : [
+              ...existingMembers,
+              ...Array.from({ length: Math.max(0, 2 - existingMembers.length) }, () => ({ name: '', username: '' }))
+            ];
+        const rowsHtml = initialRows
+          .map((m, mIdx) =>
+            buildDutyEditMemberRowHtml(
+              idx,
+              shiftKey,
+              mIdx,
+              m.name,
+              m.username,
+              mIdx > 0 && initialRows.length > 1
+            )
+          )
+          .join('');
+
         return `
           <div class="duty-shift-row">
             <div class="duty-shift-row-top">
               <span class="duty-shift-title">${shiftKey === 'morning' ? '☀️ الفترة الصباحية' : '🌙 الفترة المسائية'}</span>
               <span class="duty-shift-time">${slotInfo.timeRange}</span>
             </div>
-            <div class="duty-edit-grid">
-              <input type="text" class="duty-edit-primary" data-day="${idx}" data-shift="${shiftKey}" value="${escapeHtml(rawSlot.primary || '')}" placeholder="المداوم الرئيسي">
-              <input type="text" class="duty-edit-username" data-day="${idx}" data-shift="${shiftKey}" value="${escapeHtml(rawSlot.username || '')}" placeholder="تيليجرام بدون @">
-              <input type="text" class="duty-edit-assistant" data-day="${idx}" data-shift="${shiftKey}" value="${escapeHtml(rawSlot.assistant || '---')}" placeholder="المساعد">
+            <div id="dutyEditMembersBox_${idx}_${shiftKey}" class="duty-edit-members-box">
+              ${rowsHtml}
+            </div>
+            <div class="duty-edit-members-footer">
+              <button type="button" id="dutyAddMemberBtn_${idx}_${shiftKey}" class="duty-add-member-btn tap-glow" onclick="addDutyShiftMemberRow(${idx}, '${shiftKey}')" style="display: ${initialRows.length >= MAX_SHIFT_MEMBERS ? 'none' : 'inline-flex'};">
+                ＋ إضافة مداوم (${initialRows.length}/${MAX_SHIFT_MEMBERS})
+              </button>
             </div>
           </div>
         `;
       }
 
-      const tgHandle = slotInfo.username;
-      const activeDisplayName = (conf && conf.status === 'covered' && conf.coveredBy)
-        ? `${conf.coveredBy} (بديل عن ${slotInfo.primary})`
-        : slotInfo.primary;
+      const displayMembers = (conf && conf.status === 'covered' && conf.coveredBy)
+        ? [
+            { name: `${conf.coveredBy} (بديل عن ${slotInfo.primary})`, username: '' },
+            ...slotInfo.members.slice(1)
+          ]
+        : slotInfo.members;
+
+      const membersListHtml = displayMembers.length === 0
+        ? `<div class="duty-shift-member-item is-empty"><span class="duty-shift-member-name">👤 غير معيّن بعد</span></div>`
+        : displayMembers
+            .map((m, mIdx) => {
+              const handle = String((m && m.username) || '').trim().replace(/^@/, '');
+              return `
+                <div class="duty-shift-member-item ${mIdx === 0 ? 'is-primary' : 'is-co'}">
+                  <span class="duty-shift-member-name">
+                    <span class="duty-member-order-dot">${mIdx + 1}</span>
+                    <span>${escapeHtml((m && m.name) || 'مداوم')}</span>
+                  </span>
+                  ${handle ? `<a href="https://t.me/${encodeURIComponent(handle)}" target="_blank" class="duty-tg-chip">@${escapeHtml(handle)}</a>` : ''}
+                </div>
+              `;
+            })
+            .join('');
 
       return `
         <div class="duty-shift-row ${isLiveNow ? 'is-current-live' : ''}">
@@ -1671,11 +1853,9 @@ function renderDutyScheduleSection(liveState) {
             <span class="duty-shift-title">${shiftKey === 'morning' ? '☀️ الفترة الصباحية' : '🌙 الفترة المسائية'}${isLiveNow ? ' • الآن' : ''}</span>
             <span class="duty-shift-time">${slotInfo.timeRange} • ${dateShort}</span>
           </div>
-          <div class="duty-shift-members">
-            <span>👤 ${escapeHtml(activeDisplayName)}</span>
-            ${tgHandle ? `<a href="https://t.me/${encodeURIComponent(tgHandle)}" target="_blank" class="duty-tg-chip">@${escapeHtml(tgHandle)}</a>` : ''}
+          <div class="duty-shift-members-list">
+            ${membersListHtml}
           </div>
-          ${slotInfo.assistant && slotInfo.assistant !== '---' ? `<div class="duty-shift-assistant">👥 المساعد: ${escapeHtml(slotInfo.assistant)}</div>` : ''}
           <div class="duty-row-actions">
             ${getShiftStatusBadgeHtml(conf)}
             <div class="duty-row-btns">
@@ -1706,27 +1886,26 @@ function renderDutyScheduleSection(liveState) {
 let isSavingDutySchedule = false;
 
 function formatWeeklyScheduleTelegramMessage(scheduleList, updatedBy) {
+  const formatShiftLine = (shiftObj) => {
+    const list = normalizeShiftMembers(shiftObj || {});
+    if (!list.length) return 'غير معيّن';
+    return list
+      .map((m) => {
+        const nameTxt = escapeHtml(m.name || 'مداوم');
+        return m.username ? `${nameTxt} (@${escapeHtml(m.username)})` : nameTxt;
+      })
+      .join(' • ');
+  };
+
   const lines = (scheduleList || []).map((item) => {
     const dayTitle = escapeHtml(item.day || '');
-    const m = item.morning || {};
-    const e = item.evening || {};
-
-    const mPrimary = escapeHtml((m.primary || '').trim() || 'غير معيّن');
-    const mUser = (m.username || '').trim().replace(/^@/, '');
-    const mUserStr = mUser ? ` (@${escapeHtml(mUser)})` : '';
-    const mAst = (m.assistant || '').trim();
-    const mAstStr = (mAst && mAst !== '---') ? ` | المساعد: ${escapeHtml(mAst)}` : '';
-
-    const ePrimary = escapeHtml((e.primary || '').trim() || 'غير معيّن');
-    const eUser = (e.username || '').trim().replace(/^@/, '');
-    const eUserStr = eUser ? ` (@${escapeHtml(eUser)})` : '';
-    const eAst = (e.assistant || '').trim();
-    const eAstStr = (eAst && eAst !== '---') ? ` | المساعد: ${escapeHtml(eAst)}` : '';
+    const mLine = formatShiftLine(item.morning);
+    const eLine = formatShiftLine(item.evening);
 
     return (
       `📌 <b>${dayTitle}:</b>\n` +
-      `   ☀️ <b>الصباحي (08:30–12:45):</b> ${mPrimary}${mUserStr}${mAstStr}\n` +
-      `   🌙 <b>المسائي (12:30–15:30):</b> ${ePrimary}${eUserStr}${eAstStr}`
+      `   ☀️ <b>الصباحي (08:30–12:45):</b> ${mLine}\n` +
+      `   🌙 <b>المسائي (12:30–15:30):</b> ${eLine}`
     );
   });
 
@@ -1749,13 +1928,18 @@ async function saveDutyScheduleToCloud() {
   try {
     weeklyDutySchedule.forEach((item, idx) => {
       ['morning', 'evening'].forEach((shiftKey) => {
-        const pEl = contentEl.querySelector(`.duty-edit-primary[data-day="${idx}"][data-shift="${shiftKey}"]`);
-        const uEl = contentEl.querySelector(`.duty-edit-username[data-day="${idx}"][data-shift="${shiftKey}"]`);
-        const aEl = contentEl.querySelector(`.duty-edit-assistant[data-day="${idx}"][data-shift="${shiftKey}"]`);
-        if (!item[shiftKey]) item[shiftKey] = {};
-        if (pEl) item[shiftKey].primary = pEl.value.trim();
-        if (uEl) item[shiftKey].username = uEl.value.trim().replace(/^@/, '');
-        if (aEl) item[shiftKey].assistant = aEl.value.trim() || '---';
+        const box = contentEl.querySelector(`#dutyEditMembersBox_${idx}_${shiftKey}`);
+        if (!box) return;
+        const rows = Array.from(box.querySelectorAll('.duty-edit-member-row'));
+        const collected = rows.map((row) => {
+          const nameInput = row.querySelector('.duty-edit-member-name');
+          const userInput = row.querySelector('.duty-edit-member-username');
+          return {
+            name: nameInput ? nameInput.value.trim() : '',
+            username: userInput ? userInput.value.trim().replace(/^@/, '') : ''
+          };
+        });
+        item[shiftKey] = serializeShiftMembers(collected);
       });
     });
 
@@ -4472,6 +4656,10 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
             : '<button type="button" id="dutyReminderEnableNotifBtn" class="duty-reminder-notif-btn tap-glow" onclick="enableShiftEndingNotifications()">🔔 تفعيل إشعارات التذكير</button>')
         : '';
 
+      const activeNamesDisplay = (cur.confirmation && cur.confirmation.status === 'covered' && cur.confirmation.coveredBy)
+        ? cur.confirmation.coveredBy
+        : (cur.allMembersLabel || cur.effectiveMember);
+
       banner.style.display = 'block';
       banner.innerHTML = `
         <div class="duty-reminder-head">
@@ -4479,7 +4667,7 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
           <button type="button" class="duty-reminder-dismiss tap-glow" onclick="dismissShiftEndingReminder('${escapeHtml(cur.shiftDocId)}')">إخفاء</button>
         </div>
         <div class="duty-reminder-body">
-          الأخ/الأخت <strong>${escapeHtml(cur.effectiveMember)}</strong>: لا تزال هناك ${parts.join(' و ')} بانتظار الإنجاز قبل انتهاء الفترة (${escapeHtml(cur.timeRange)}).
+          الأخ/الأخت <strong>${escapeHtml(activeNamesDisplay)}</strong>: لا تزال هناك ${parts.join(' و ')} بانتظار الإنجاز قبل انتهاء الفترة (${escapeHtml(cur.timeRange)}).
         </div>
         <div class="duty-reminder-actions-row">
           <button type="button" class="duty-reminder-action tap-glow" onclick="switchTasksTab('${pendingDaily.length > 0 ? 'tasks-pane-urgent' : 'tasks-pane-recurring'}'); ${pendingDaily.length === 0 ? "switchRecurringProto('exit');" : ''} scrollToHomeSection('dutyTasksHubCard');">
@@ -4535,9 +4723,12 @@ async function evaluateShiftEndingReminder(nowOverride = null) {
         }, { merge: true }).catch(() => {});
       }
 
+      const activeTgNamesDisplay = (cur.confirmation && cur.confirmation.status === 'covered' && cur.confirmation.coveredBy)
+        ? cur.confirmation.coveredBy
+        : (cur.allMembersLabel || cur.effectiveMember);
       const taskPreview = pendingDaily.slice(0, 4).map((t) => `• ${escapeHtml(t.text)}`).join('\n');
       const tgReminderMsg = `⏰ <b>تذكير تلقائي قبل انتهاء المداومة</b> 🏛️\n\n` +
-        `👤 <b>المداوم(ة) الحالي:</b> ${escapeHtml(cur.effectiveMember)}\n` +
+        `👤 <b>المداوم(ة) الحالي:</b> ${escapeHtml(activeTgNamesDisplay)}\n` +
         `⌛ <b>الوقت المتبقي على نهاية الفترة:</b> ${remLabel} (${escapeHtml(cur.timeRange)})\n` +
         `📌 <b>مهام لم تُتمّ بعد (${pendingDaily.length}):</b>\n${taskPreview}\n\n` +
         `🌿 <i>يرجى المبادرة بإتمام المهام والضغط على «إتمام المهمة» ثم تنفيذ بروتوكول الخروج.</i>`;

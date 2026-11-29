@@ -1,10 +1,10 @@
-const CACHE_NAME = 'joussour-duty-v41';
+const CACHE_NAME = 'joussour-duty-v42';
 const BOOKS_CACHE_NAME = 'joussour-books-v1';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=40',
-  './app.js?v=41',
+  './style.css?v=42',
+  './app.js?v=42',
   './blockblast.js?v=20',
   './snake.js?v=20',
   './candy.js?v=20',
